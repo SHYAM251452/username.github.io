@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>WhatsApp Clone (Advanced)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <link rel="stylesheet" href="/static/style.css"/>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+</head>
+<body>
+  <div class="chat-container">
+    <div class="chat-header">
+      <div class="app-title">WhatsApp Clone</div>
+      <div class="user-name" id="header-username"></div>
+    </div>
+
+    <div id="chat-window" class="chat-window"></div>
+
+    <div class="toolbar">
+      <label class="file-btn">
+        📎
+        <input id="file-input" type="file" hidden />
+      </label>
+      <input id="caption" class="caption" placeholder="Add caption (optional)" />
+    </div>
+
+    <form id="message-form" class="message-form">
+      <input id="message-input" autocomplete="off" placeholder="Type a message"/>
+      <button type="submit" class="send-btn">Send</button>
+    </form>
+  </div>
+
+  <script>
+    // -------------------------
+    // Username
+    // -------------------------
+    let username = localStorage.getItem("chat_username") || prompt("Enter your username:");
+    if (!username || !username.trim()) username = "Anonymous";
+    username = username.trim();
+    localStorage.setItem("chat_username", username);
+    document.getElementById("header-username").textContent = username;
+
+    // -------------------------
+    // Socket setup
+    // -------------------------
+    const socket = io();
+    socket.emit("join", username);
+
+    const chatWindow = document.getElementById("chat-window");
+    const form = document.getElementById("message-form");
+    const input = document.getElementById("message-input");
+    const fileInput = document.getElementById("file-input");
+    const caption = document.getElementById("caption");
+
+    // Load history
+    fetch("/history")
+      .then(r => r.json())
+      .then(history => {
+        history.forEach(renderMessage);
+        chatWindow.scrollTop = chatWindow.scrollHeight;
+      });
+
+    // Send text
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      socket.send(text);
+      input.value = "";
+    });
+
+    // Send file/image
+    fileInput.addEventListener("change", async (e) => {
+      if (!fileInput.files || fileInput.files.length === 0) return;
+      const file = fileInput.files[0];
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("username", username);
+      fd.append("caption", caption.value || "");
+
+      try {
+        const res = await fetch("/upload", { method: "POST", body: fd });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          alert(err.error || "Upload failed");
+        } else {
+          caption.value = "";
+        }
+      } catch (err) {
+        alert("Upload error");
+      } finally {
+        fileInput.value = ""; // reset
+      }
+    });
+
+    // Receive messages
+    socket.on("message", (data) => {
+      renderMessage(data);
+      chatWindow.scrollTop = chatWindow.scrollHeight;
+    });
+
+    // Render message bubble
+    function renderMessage(data) {
+      const wrap = document.createElement("div");
+      wrap.classList.add("message");
+
+      const mine = data.user === username;
+      const system = data.type === "system" || data.user === "System";
+      if (system) wrap.classList.add("system");
+      else if (mine) wrap.classList.add("sent");
+      else wrap.classList.add("received");
+
+      const meta = document.createElement("div");
+      meta.classList.add("meta");
+      const time = new Date(data.created_at || Date.now());
+      meta.textContent = system ? "" : `${data.user} • ${time.toLocaleTimeString()}`;
+
+      const body = document.createElement("div");
+      body.classList.add("bubble");
+
+      if (data.type === "text" || data.type === "system") {
+        body.textContent = data.msg;
+      } else if (data.type === "image") {
+        const img = document.createElement("img");
+        img.src = data.file_url;
+        img.alt = data.file_name || "image";
+        img.classList.add("image");
+        body.appendChild(img);
+        if (data.msg) {
+          const cap = document.createElement("div");
+          cap.classList.add("caption-text");
+          cap.textContent = data.msg;
+          body.appendChild(cap);
+        }
+      } else if (data.type === "file") {
+        const a = document.createElement("a");
+        a.href = data.file_url;
+        a.textContent = data.file_name || "Download file";
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        body.appendChild(a);
+        if (data.msg) {
+          const cap = document.createElement("div");
+          cap.classList.add("caption-text");
+          cap.textContent = data.msg;
+          body.appendChild(cap);
+        }
+      }
+
+      if (!system) wrap.appendChild(meta);
+      wrap.appendChild(body);
+      chatWindow.appendChild(wrap);
+    }
+  </script>
+</body>
+</html>
